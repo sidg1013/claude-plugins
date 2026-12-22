@@ -43,7 +43,11 @@ async function send($: EngineInterface, request: string): Promise<boolean> {
   const text = request.trim()
   if (!text) return false
   pending.add(text)
-  await $.prompt.submit({ text, asUser: true })
+  // A command.run hook may not submit while it runs, so the submit goes out
+  // just after it, on its own timer.
+  await $.clock.after(50, () => {
+    void $.prompt.submit({ text, asUser: true })
+  })
   return true
 }
 
