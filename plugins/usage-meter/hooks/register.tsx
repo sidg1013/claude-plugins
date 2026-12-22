@@ -230,9 +230,12 @@ function calendarSvg(cols: Cell[][]): string {
 }
 
 /** A one-row strip of squares for the band above the prompt. */
+const STRIP_S = 14
+const STRIP_G = 4
+
 function stripSvg(cells: Cell[]): string {
-  const S = 12
-  const G = 3
+  const S = STRIP_S
+  const G = STRIP_G
   const w = cells.length * (S + G)
   const body = cells
     .map(
@@ -920,7 +923,13 @@ export const register: Register = (on, options) => {
       return (
         <Box flexDirection="column">
           {summary}
-          <Svg source={stripSvg(cells)} alt="Tokens per day, last 30 days" isInteractive />
+          <Svg
+            source={stripSvg(cells)}
+            alt="Tokens per day, last 30 days"
+            width={cells.length * (STRIP_S + STRIP_G)}
+            height={STRIP_S + 2}
+            isInteractive
+          />
           {details}
           {footer}
         </Box>
