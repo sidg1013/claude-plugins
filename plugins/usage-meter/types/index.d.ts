@@ -58,6 +58,7 @@ declare module 'claude-code' {
       remote: Shaped<Remote | null>
       syncState: SyncState
       isHidden: boolean
+      isExpanded: boolean
     }
   }
 }

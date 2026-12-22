@@ -34,6 +34,8 @@ const daysAtom = atom({ plugin: 'usage-meter', key: 'days' } as const, {}, {
 // The chat's first message, its name: kept in session state so a reload keeps it.
 const firstPrompt = atom({ plugin: 'usage-meter', key: 'firstPrompt' } as const, '')
 const isHidden = atom({ plugin: 'usage-meter', key: 'isHidden' } as const, false)
+// Details shown inside the bar, where the surface has no side pane.
+const isExpanded = atom({ plugin: 'usage-meter', key: 'isExpanded' } as const, false)
 // This chat's tokens per day: what it syncs.
 const chatDays = atom({ plugin: 'usage-meter', key: 'chatDays' } as const, {}, {
   shape: 'chat-days-1',
@@ -593,8 +595,28 @@ async function setHidden($: EngineInterface, hidden: boolean): Promise<void> {
   await $.store.set(HIDDEN, hidden)
 }
 
-async function openPane($: EngineInterface): Promise<void> {
-  await $.ui.open({ id: PANE, title: 'Usage' })
+async function openPane($: EngineInterface): Promise<boolean> {
+  try {
+    const r = await $.ui.open({ id: PANE, title: 'Usage' })
+    return r.isPlaced
+  } catch {
+    return false
+  }
+}
+
+/** Details: the side pane, or, where it can't open, the same info in the bar. */
+async function showDetails($: EngineInterface): Promise<void> {
+  if (await read($, isExpanded)) {
+    await update($, isExpanded, () => false)
+    return
+  }
+  if (!(await openPane($))) await update($, isExpanded, () => true)
+}
+
+function syncBadge(state: string, rem: Remote | null): string {
+  if (state === 'synced' && rem) return 'Drive synced'
+  if (state === 'off') return 'this machine only'
+  return 'Drive not connected'
 }
 
 function syncNote(state: string, rem: Remote | null): string {
@@ -837,6 +859,8 @@ export const register: Register = (on, options) => {
     const days = statsOf(await read($, daysAtom), rem, id, await read($, chatDays))
     const now = await $.clock.now()
     const best = topChats(chats, 1)[0]
+    const sync = await read($, syncState)
+    const expanded = await read($, isExpanded)
     const limits = l.limits.map(x => `${limitName(x.kind)} ${x.percentUsed}%`).join(' · ')
     const todayTok = days[dayKey(now)]?.tokens ?? 0
     const cells = lastDays(days, now, 30)
@@ -861,11 +885,34 @@ export const register: Register = (on, options) => {
           {best ? `Top chat: "${best.title}" ${fmt(best.tokens)} · ` : ''}
           {warn ? 'Tip: /compact to shrink context · ' : ''}
         </Text>
-        <Button key="open" label="Details" onPress={() => openPane($)} />
+        <Text dimColor>{syncBadge(sync, rem)} · </Text>
+        <Button key="open" label={expanded ? 'Less' : 'Details'} onPress={() => showDetails($)} />
         <Text> </Text>
         <Button key="hide" label="Hide" onPress={() => setHidden($, true)} />
       </Box>
     )
+
+    const details = expanded ? (
+      <Box flexDirection="column">
+        <Text dimColor>{syncNote(sync, rem)}</Text>
+        <Text bold color={ACCENT}>
+          Chats using the most
+        </Text>
+        {topChats(chats, 5).map((c, i) => (
+          <Text>
+            <Text dimColor>{i + 1}. </Text>
+            <Text bold>{fmt(c.tokens).padStart(6)}</Text>
+            <Text> {c.title}</Text>
+          </Text>
+        ))}
+        <Text bold color={ACCENT}>
+          Ways to cut usage
+        </Text>
+        {tips(l, chats).slice(0, 3).map(t => (
+          <Text>• {t}</Text>
+        ))}
+      </Box>
+    ) : null
 
     if (e.surface !== 'terminal' && 'Svg' in ui) {
       const { Svg } = ui
@@ -874,6 +921,7 @@ export const register: Register = (on, options) => {
         <Box flexDirection="column">
           {summary}
           <Svg source={stripSvg(cells)} alt="Tokens per day, last 30 days" isInteractive />
+          {details}
           {footer}
         </Box>
       )
@@ -891,6 +939,7 @@ export const register: Register = (on, options) => {
           ))}
           <Text dimColor> last 30 days</Text>
         </Box>
+        {details}
         <Box position="relative">
           {footer}
           {cells.map(c => (

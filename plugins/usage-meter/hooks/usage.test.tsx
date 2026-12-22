@@ -20,7 +20,7 @@ const PANE_PROPS = {
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-async function seed($: any, on: any) {
+async function seed($: any, on: any, isPlaced = true) {
   const store: Record<string, unknown> = {
     'days-v1': { '2026-11-20': { tokens: 900000, chats: ['old'] } },
   }
@@ -30,7 +30,7 @@ async function seed($: any, on: any) {
     return { value: undefined }
   })
   on('command.register', () => ({ value: { command: 'usage-tips' } }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('ui.open', () => ({ value: isPlaced ? { isPlaced: true } : { isPlaced: false, reason: 'no pane here' } }))
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('clock.now', () => ({ value: NOW }))
   on('session.id', () => ({ value: 'sess-1' }))
@@ -295,4 +295,24 @@ test('keeps a readable Google Doc report in the folder, replacing the old one', 
   expect(doc.text).toContain('3,056,000')
   expect(doc.text).toContain('5h limit')
   expect(r.text).toContain(`Readable report (Google Doc): https://docs/${doc.id}`)
+})
+
+test('Details shows the info inside the bar where the side pane cannot open', async ($: any, on: any) => {
+  await seed($, on, false)
+  let ui = await $.ui.mount({ plugin: 'usage-meter', component: 'AbovePrompt', surface: 'desktop', props: BAND_PROPS } as never)
+  expect((await ui.find({ type: 'Text', text: /Drive not connected/ }))?.text).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /Chats using the most/ })).toBeFalsy()
+  await ui.press({ key: 'open' })
+  await ui.unmount()
+
+  ui = await $.ui.mount({ plugin: 'usage-meter', component: 'AbovePrompt', surface: 'desktop', props: BAND_PROPS } as never)
+  expect((await ui.find({ type: 'Text', text: /Chats using the most/ }))?.text).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /connect Google Drive/ }))?.text).toBeTruthy()
+  expect((await ui.find({ type: 'Button', key: 'open' }))?.props?.label).toBe('Less')
+  await ui.press({ key: 'open' })
+  await ui.unmount()
+
+  ui = await $.ui.mount({ plugin: 'usage-meter', component: 'AbovePrompt', surface: 'terminal', props: BAND_PROPS } as never)
+  expect(await ui.find({ type: 'Text', text: /Chats using the most/ })).toBeFalsy()
+  await ui.unmount()
 })

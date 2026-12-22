@@ -9,7 +9,9 @@ A Claude Code mod that shows your token usage in every chat.
   over to new chats.
 - **A Usage panel**, opened with `/usage`, `/usage-tips` or the bar's Details button. It shows a
   26-week calendar of daily usage (hover any day), this chat's token breakdown, the five chats that
-  used the most tokens, and suggestions for using fewer tokens.
+  used the most tokens, and suggestions for using fewer tokens. Where the app can't show a side
+  pane (such as some desktop-app chats), Details opens the top chats and tips inside the bar instead.
+  The bar also says whether Google Drive sync is connected.
 
 ## Sync across machines and cloud chats
 
