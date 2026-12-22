@@ -57,6 +57,11 @@ test('/pm is registered and /pm <request> sends it with the instructions', async
   const out = await $.command.run({ command: 'pm', args: 'plan a trip' } as any)
   expect(out.text).toBe('Prompt Master: rewriting your request first.')
   expect(timers).toBe(1)
+  // The timer's submit, as the engine would raise it for the plugin.
+  await $.prompt.submit({ text: 'plan a trip', origin: { kind: 'plugin', name: 'prompt-master' } } as any)
+  expect(seen[0]?.context.some(c => c.includes('You are Prompt Master'))).toBe(true)
+  await $.prompt.submit({ text: 'plan a trip', origin: { kind: 'composer' } } as any)
+  expect(seen[1]?.context.length).toBe(0)
 })
 
 test('a taken command name does not break start-up', async ($, on) => {

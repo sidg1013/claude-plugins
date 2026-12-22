@@ -34,15 +34,17 @@ Role: APUSH tutor for a high school student. Task: Make a study plan for Unit 4,
 // the button cannot read what is typed; it arms the next send instead.)
 const armed = atom({ plugin: 'prompt-master', key: 'armed' } as const, false)
 
-// Requests sent through /prompt-master that are waiting for their submit.
-const pending = new Set<string>()
+// The request /pm is about to submit, kept in the session's state rather than
+// a module variable: the submit goes out on a timer, and a module variable is
+// not guaranteed to be the same copy by then.
+const queued = atom({ plugin: 'prompt-master', key: 'queued' } as const, '')
 
 const PERSON = new Set(['composer', 'bridge', 'sdk', 'unclassified'])
 
 async function send($: EngineInterface, request: string): Promise<boolean> {
   const text = request.trim()
   if (!text) return false
-  pending.add(text)
+  await update($, queued, () => text)
   // A command.run hook may not submit while it runs, so the submit goes out
   // just after it, on its own timer.
   await $.clock.after(50, () => {
@@ -79,8 +81,8 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     const key = e.text.trim()
-    if (pending.has(key)) {
-      pending.delete(key)
+    if (key && key === (await read($, queued))) {
+      await update($, queued, () => '')
       return next({ ...e, context: [...(e.context ?? []), INSTRUCTIONS] })
     }
     if (key && PERSON.has(e.origin.kind) && !key.startsWith('/') && (await read($, armed))) {
