@@ -327,6 +327,7 @@ test('Details shows the info inside the bar where the side pane cannot open', as
   ui = await $.ui.mount({ plugin: 'usage-meter', component: 'AbovePrompt', surface: 'desktop', props: BAND_PROPS } as never)
   expect((await ui.find({ type: 'Text', text: /Chats using the most/ }))?.text).toBeTruthy()
   expect((await ui.find({ type: 'Text', text: /connect Google Drive/ }))?.text).toBeTruthy()
+  expect((await ui.find({ type: 'Text', text: /Why: .*no Drive tools/ }))?.text).toBeTruthy()
   expect((await ui.find({ type: 'Button', key: 'open' }))?.props?.label).toBe('Less')
   await ui.press({ key: 'open' })
   await ui.unmount()

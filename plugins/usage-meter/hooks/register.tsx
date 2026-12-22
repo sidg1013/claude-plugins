@@ -967,9 +967,11 @@ export const register: Register = (on, options) => {
       </Box>
     )
 
+    const why = expanded && sync === 'local' ? await $.store.get(SYNC_ERROR) : undefined
     const details = expanded ? (
       <Box flexDirection="column">
         <Text dimColor>{syncNote(sync, rem)}</Text>
+        {typeof why === 'string' && why ? <Text color="yellow">Why: {why}</Text> : null}
         <Text bold color={ACCENT}>
           Chats using the most
         </Text>
