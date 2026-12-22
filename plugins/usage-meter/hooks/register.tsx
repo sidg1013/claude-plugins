@@ -58,6 +58,7 @@ const DAY_MS = 86400000
 // are the file's description, so a single search reads every chat back.
 const DRIVE_SERVERS = ['Google Drive', 'claude.ai Google Drive']
 const DRIVE_SERVER = 'drive-server-v1'
+const SYNC_ERROR = 'sync-error-v1'
 const DRIVE_FILES = 'drive-files-v1'
 const FOLDER_TITLE = 'Claude usage-meter'
 const FOLDER_MIME = 'application/vnd.google-apps.folder'
@@ -297,24 +298,91 @@ const textOf = (blocks: readonly { type: string; text?: string }[]): string =>
 type DriveFile = { id?: string; title?: string; description?: string; parentId?: string }
 type DriveAnswer = { id?: string; viewUrl?: string; files?: DriveFile[]; nextPageToken?: string }
 
+/** Text out of whatever shape a tool answered in. */
+function looseText(v: unknown): string {
+  if (typeof v === 'string') return v
+  if (Array.isArray(v)) return textOf(v as { type: string; text?: string }[])
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>
+    if (Array.isArray(o.content)) return looseText(o.content)
+    if (typeof o.text === 'string') return o.text
+    if ('result' in o) return looseText(o.result)
+    if ('id' in o || 'files' in o) return JSON.stringify(o)
+  }
+
+  return ''
+}
+
+/** Drive servers this session has under any name, from its tool list. */
+async function driveServersSeen($: EngineInterface): Promise<string[]> {
+  try {
+    const names = (await $.tool.list()).map(t => t.name)
+    const out: string[] = []
+    for (const n of names) {
+      const m = /^mcp__(.+)__search_files$/.exec(n)
+      const server = m?.[1]
+      if (server && /drive/i.test(server) && !out.includes(server)) out.push(server)
+    }
+
+    return out
+  } catch {
+    return []
+  }
+}
+
+/** One route to a Drive tool: `mcp:<server>` or `tool:<server>` (as Claude calls it). */
+async function callRoute(
+  $: EngineInterface,
+  route: string,
+  tool: string,
+  args: Record<string, unknown>,
+): Promise<DriveAnswer> {
+  const server = route.slice(route.indexOf(':') + 1)
+  let text: string
+  if (route.startsWith('tool:')) {
+    const r = (await $.tool.call({ tool: `mcp__${server}__${tool}`, ...args } as never)) as Record<string, unknown>
+    if (typeof r.deny === 'string') throw new Error(r.deny)
+    text = looseText(r)
+    if (r.isError) throw new Error(text.slice(0, 200) || `${tool} failed`)
+  } else {
+    const r = await $.mcp.call(server, tool, args)
+    text = textOf(r.content as { type: string; text?: string }[])
+    if (r.isError) throw new Error(text.slice(0, 200) || `${tool} failed`)
+  }
+
+  return text ? (JSON.parse(text) as DriveAnswer) : {}
+}
+
 /** Calls a Google Drive connector tool, on whichever Drive server this host has. */
 async function drive($: EngineInterface, tool: string, args: Record<string, unknown>): Promise<DriveAnswer> {
   const known = await $.store.get(DRIVE_SERVER)
-  const order =
-    typeof known === 'string' ? [known, ...DRIVE_SERVERS.filter(s => s !== known)] : DRIVE_SERVERS
+  const tried = new Set<string>()
   let failure: unknown = new Error('Google Drive is not connected')
-  for (const server of order) {
+  const attempt = async (route: string): Promise<DriveAnswer | undefined> => {
+    if (tried.has(route)) return undefined
+    tried.add(route)
     try {
-      const r = await $.mcp.call(server, tool, args)
-      const text = textOf(r.content as { type: string; text?: string }[])
-      if (r.isError) throw new Error(text.slice(0, 200) || `${tool} failed`)
-      if (server !== known) await $.store.set(DRIVE_SERVER, server)
+      const a = await callRoute($, route, tool, args)
+      if (route !== known) await $.store.set(DRIVE_SERVER, route)
 
-      return text ? (JSON.parse(text) as DriveAnswer) : {}
+      return a
     } catch (err) {
       failure = err
+      return undefined
     }
   }
+  const first = typeof known === 'string' ? [known.includes(':') ? known : `mcp:${known}`] : []
+  for (const route of [...first, ...DRIVE_SERVERS.map(x => `mcp:${x}`)]) {
+    const a = await attempt(route)
+    if (a) return a
+  }
+  // Another host may name the connector differently, or only let Claude reach it.
+  const seen = await driveServersSeen($)
+  for (const route of [...seen.map(x => `mcp:${x}`), ...seen.map(x => `tool:${x}`)]) {
+    const a = await attempt(route)
+    if (a) return a
+  }
+  await $.store.set(SYNC_ERROR, `${String(failure instanceof Error ? failure.message : failure).slice(0, 160)}${seen.length ? '' : ' (no Drive tools in this session)'}`)
   throw failure
 }
 
@@ -654,6 +722,10 @@ async function report($: EngineInterface): Promise<string> {
   for (const lim of l.limits) lines.push(`  ${limitName(lim.kind)}: ${lim.percentUsed}% used`)
   lines.push(`Today: ${fmt(days[dayKey(now)]?.tokens ?? 0)} tokens · last 7 days: ${fmt(week)}`)
   lines.push(`  ${syncNote(sync, rem)}`)
+  if (sync === 'local') {
+    const why = await $.store.get(SYNC_ERROR)
+    if (typeof why === 'string' && why) lines.push(`  Why: ${why}`)
+  }
   const ranked = topChats(chats, 5)
   if (ranked.length > 0) {
     lines.push('')
