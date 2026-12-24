@@ -1,0 +1,15 @@
+{
+  "name": "model-picker",
+  "version": "0.1.0",
+  "description": "Answers easy messages with a cheaper model and leaves everything else on the model you picked. One press redoes an answer on the best one. Also /picker.",
+  "types": "./types/index.d.ts",
+  "license": "MIT",
+  "userConfig": {
+    "longestChat": {
+      "type": "number",
+      "title": "Longest chat to switch in (tokens)",
+      "description": "In a longer chat the other model would have to read everything again, which costs more than it saves, so the model stays as it is.",
+      "default": 60000
+    }
+  }
+}

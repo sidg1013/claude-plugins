@@ -1,0 +1,7 @@
+{
+  "name": "plain-english",
+  "version": "0.1.0",
+  "description": "A Plain English button that redoes Claude's last answer as short, numbered steps in everyday words. Also /plain.",
+  "types": "./types/index.d.ts",
+  "license": "MIT"
+}

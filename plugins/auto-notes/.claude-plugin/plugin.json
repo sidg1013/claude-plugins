@@ -1,0 +1,21 @@
+{
+  "name": "auto-notes",
+  "version": "0.1.0",
+  "description": "Writes what each chat got done into the project's notes folder, a few minutes after the work stops. Also /notes.",
+  "types": "./types/index.d.ts",
+  "license": "MIT",
+  "userConfig": {
+    "folder": {
+      "type": "string",
+      "title": "Notes folder",
+      "description": "The folder in the project that the notes go in, one file for each chat.",
+      "default": "notes"
+    },
+    "saveToGitHub": {
+      "type": "boolean",
+      "title": "Save cloud notes to GitHub",
+      "description": "In a cloud chat, also save the note to that chat's own branch, because a cloud chat's files don't last. It never touches main.",
+      "default": true
+    }
+  }
+}

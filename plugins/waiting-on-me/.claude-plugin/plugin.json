@@ -1,0 +1,15 @@
+{
+  "name": "waiting-on-me",
+  "version": "0.1.0",
+  "description": "A strip above the prompt box that lists your other chats that need your answer, with a link to each. Also /waiting.",
+  "types": "./types/index.d.ts",
+  "license": "MIT",
+  "userConfig": {
+    "maxDays": {
+      "type": "number",
+      "title": "Show chats from the last (days)",
+      "description": "Older chats that still wait are left off the strip. /waiting all lists them.",
+      "default": 14
+    }
+  }
+}

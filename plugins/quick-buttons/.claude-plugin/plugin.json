@@ -1,0 +1,7 @@
+{
+  "name": "quick-buttons",
+  "version": "0.1.0",
+  "description": "One-tap buttons above the prompt box for the things you ask a lot, such as running the tests and saving to GitHub. Change them with /quick.",
+  "types": "./types/index.d.ts",
+  "license": "MIT"
+}

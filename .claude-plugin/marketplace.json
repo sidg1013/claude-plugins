@@ -13,6 +13,36 @@
       "name": "prompt-master",
       "source": "./plugins/prompt-master",
       "description": "Rewrites a short, vague request into a complete structured prompt before answering it, with a Prompt Master button above the prompt box"
+    },
+    {
+      "name": "fresh-start",
+      "source": "./plugins/fresh-start",
+      "description": "Offers a fresh start when a chat gets long: one press writes a summary to paste into a new chat"
+    },
+    {
+      "name": "waiting-on-me",
+      "source": "./plugins/waiting-on-me",
+      "description": "A strip above the prompt box that lists your other chats that need your answer, with a link to each"
+    },
+    {
+      "name": "plain-english",
+      "source": "./plugins/plain-english",
+      "description": "A button that redoes Claude's last answer as short, numbered steps in everyday words"
+    },
+    {
+      "name": "quick-buttons",
+      "source": "./plugins/quick-buttons",
+      "description": "One-press buttons for the things you ask a lot, such as running the tests and saving to GitHub"
+    },
+    {
+      "name": "auto-notes",
+      "source": "./plugins/auto-notes",
+      "description": "Writes what each chat got done into the project's notes folder, a few minutes after the work stops"
+    },
+    {
+      "name": "model-picker",
+      "source": "./plugins/model-picker",
+      "description": "Answers easy messages with a cheaper model and leaves everything else on the model you picked"
     }
   ]
 }

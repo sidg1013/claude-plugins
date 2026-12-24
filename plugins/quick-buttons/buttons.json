@@ -1,0 +1,22 @@
+[
+  {
+    "label": "Test and save",
+    "say": "Run the tests. If something fails, fix it and run them again. Once they pass, commit the work with a clear message and push it to GitHub on this chat's branch. Don't merge or publish anything. Then tell me in one or two plain sentences what you saved and where."
+  },
+  {
+    "label": "What's next?",
+    "say": "What should we do next here? Give me one recommendation and the reason, in plain words, and wait for my answer before you start."
+  },
+  {
+    "label": "Where are we?",
+    "say": "Give me a short status in plain words, as a numbered list: what's done, what's left, and what you need from me."
+  },
+  {
+    "label": "Fix it",
+    "say": "That didn't work. Look at the last error or problem, find the real cause, fix it, and check that it works now. Then tell me in one or two plain sentences what was wrong."
+  },
+  {
+    "label": "Keep going",
+    "say": "Keep going with the plan until it's finished, and stop only if you need a decision from me."
+  }
+]

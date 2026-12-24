@@ -1,0 +1,15 @@
+{
+  "name": "fresh-start",
+  "version": "0.1.0",
+  "description": "When a chat gets long, one Fresh start button writes a summary to paste into a new chat, so Claude stops re-reading the whole old one. Also /fresh.",
+  "types": "./types/index.d.ts",
+  "license": "MIT",
+  "userConfig": {
+    "longAt": {
+      "type": "number",
+      "title": "Show the button from (tokens)",
+      "description": "How much of the chat Claude re-reads for each message, in tokens, before the Fresh start button shows up. /fresh works at any time.",
+      "default": 150000
+    }
+  }
+}
