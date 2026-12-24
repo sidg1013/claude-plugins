@@ -21,6 +21,12 @@ numbers in the file's description. The calendar, today's total and "Chats using 
 cover every chat on every machine and cloud environment, not just the one you're in. Drive calls
 use no Claude tokens. Without Drive, it shows this machine only and says so.
 
+With more than one Google Drive account connected, every chat uses the same folder: the one whose
+description marks it as home (`{"usageMeterHome": <number>}`; the highest number wins). A usage
+folder found in any other account is merged into it and moved to the trash. To move your usage to
+another account, make a **Claude usage-meter** folder there with a higher mark; the next chat
+moves everything over.
+
 It also keeps a readable **Claude usage report** Google Doc in that folder: totals for today,
 the last 7 and 30 days, a day-by-day table, your heaviest chats and tips. It's rebuilt at most every
 30 minutes and whenever you run `/usage`, and the old copy goes to the trash, so open it from the

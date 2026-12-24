@@ -59,6 +59,7 @@ declare module 'claude-code' {
       syncState: SyncState
       isHidden: boolean
       isExpanded: boolean
+      homeChecked: boolean
     }
   }
 }

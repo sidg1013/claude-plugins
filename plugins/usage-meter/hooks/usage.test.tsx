@@ -151,9 +151,10 @@ test('the chat is named after its first message, not a later one', async ($: any
 })
 
 /** A Google Drive connector in memory, answering the calls usage-meter makes. */
+const ok = (v: unknown) => ({ value: { isError: false, content: [{ type: 'text', text: JSON.stringify(v) }] } })
+
 function fakeDrive(on: any, files: Record<string, any>, via: 'mcp' | 'tool' = 'mcp') {
-  let n = 0
-  const ok = (v: unknown) => ({ value: { isError: false, content: [{ type: 'text', text: JSON.stringify(v) }] } })
+  const answer = driveAnswer(files, 'f')
   if (via === 'tool') {
     // A host whose Drive connector has another name and only answers Claude's tool calls.
     const S = 'mcp__claude_ai_Google_Drive__'
@@ -174,11 +175,16 @@ function fakeDrive(on: any, files: Record<string, any>, via: 'mcp' | 'tool' = 'm
     if (e.server !== 'Google Drive') throw new Error('no such server')
     return answer(e.tool, e.args)
   })
-  function answer(tool: string, a: any): any {
+}
+
+// One Drive account's tools over a map of files.
+function driveAnswer(files: Record<string, any>, prefix: string) {
+  let n = 0
+  return function answer(tool: string, a: any): any {
     const e = { tool }
     if (e.tool === 'create_file') {
-      const id = `f${++n}`
-      files[id] = { id, title: a.title, parentId: a.parentId, mimeType: a.contentMimeType, text: a.textContent, viewUrl: `https://docs/${id}` }
+      const id = `${prefix}${++n}`
+      files[id] = { id, title: a.title, parentId: a.parentId, mimeType: a.contentMimeType, text: a.textContent, description: a.description, viewUrl: `https://docs/${id}` }
       return ok(files[id])
     }
     if (e.tool === 'trash_file') {
@@ -195,10 +201,11 @@ function fakeDrive(on: any, files: Record<string, any>, via: 'mcp' | 'tool' = 'm
       const all = Object.values(files)
       let hits
       if (q.includes("mimeType = 'application/vnd.google-apps.folder'")) {
-        hits = all.filter(f => f.mimeType === 'application/vnd.google-apps.folder' && f.title === 'Claude usage-meter')
+        hits = all.filter(f => f.mimeType === 'application/vnd.google-apps.folder' && f.title === 'Claude usage-meter' && !f.trashed)
       } else if (q.startsWith('title = ')) {
-        const t = q.match(/^title = '(.*)' and/)![1]
-        hits = all.filter(f => f.title === t && !f.trashed)
+        const t = q.match(/^title = '((?:[^'\\]|\\.)*)'/)![1]
+        const p = q.match(/ and parentId = '([^']+)'/)?.[1]
+        hits = all.filter(f => f.title === t && !f.trashed && (!p || f.parentId === p))
       } else {
         const parents = [...q.matchAll(/parentId = '([^']+)'/g)].map(m => m[1])
         hits = all.filter(f => parents.includes(f.parentId))
@@ -358,4 +365,42 @@ test('without Drive the report says why', async ($: any, on: any) => {
   const r = await $.command.run({ command: 'usage-tips' } as never)
   expect(r.text).toContain('Why:')
   expect(r.text).toContain('no Drive tools in this session')
+})
+
+test('with two Drive accounts, chats use the marked home folder and the other one is merged in and trashed', async ($: any, on: any) => {
+  const rec = (title: string, tokens: number, updatedAt: number) =>
+    JSON.stringify({ v: 1, title, tokens, usd: 1, turns: 1, updatedAt, days: { '2026-11-24': tokens } })
+  const old: Record<string, any> = {
+    folder: { id: 'folder', title: 'Claude usage-meter', mimeType: 'application/vnd.google-apps.folder' },
+    a: { id: 'a', title: 'usage-meter chat only-old', parentId: 'folder', description: rec('Only in old', 500000, 5) },
+    b: { id: 'b', title: 'usage-meter chat both', parentId: 'folder', description: rec('Stale copy', 1, 1) },
+  }
+  const personal: Record<string, any> = {
+    home: { id: 'home', title: 'Claude usage-meter', mimeType: 'application/vnd.google-apps.folder', description: JSON.stringify({ usageMeterHome: 10 }) },
+    c: { id: 'c', title: 'usage-meter chat both', parentId: 'home', description: rec('Fresh copy', 2000000, 9) },
+  }
+  const oldDrive = driveAnswer(old, 'o')
+  const newDrive = driveAnswer(personal, 'p')
+  on('mcp.call', (_: unknown, e: { server: string; tool: string; args: any }) => {
+    if (e.server === 'Google Drive') return oldDrive(e.tool, e.args)
+    if (e.server === 'Google_Drive_x1') return newDrive(e.tool, e.args)
+    throw new Error('no such server')
+  })
+  on('tool.list', () => ({
+    value: ['mcp__Google_Drive__search_files', 'mcp__Google_Drive_x1__search_files'].map(name => ({ name, description: '', mcp: true })),
+  }))
+  await seed($, on)
+
+  // The old account's folder is gone, and nothing new was made there.
+  expect(old.folder.trashed).toBe(true)
+  expect(Object.keys(old)).toHaveLength(3)
+  // Its chat came over; the newer copy of the shared chat was kept.
+  const titles = Object.values(personal).map((f: any) => f.title)
+  expect(titles).toContain('usage-meter chat only-old')
+  expect(titles).toContain('usage-meter chat sess-1')
+  expect(JSON.parse(personal.c.description).title).toBe('Fresh copy')
+  const r = await $.command.run({ command: 'usage-tips' } as never)
+  expect(r.text).toContain('Only in old')
+  expect(r.text).toContain('Fresh copy')
+  expect(r.text).toContain('Synced with Google Drive: 3 chats')
 })

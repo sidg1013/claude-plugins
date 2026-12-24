@@ -36,6 +36,8 @@ const firstPrompt = atom({ plugin: 'usage-meter', key: 'firstPrompt' } as const,
 const isHidden = atom({ plugin: 'usage-meter', key: 'isHidden' } as const, false)
 // Details shown inside the bar, where the surface has no side pane.
 const isExpanded = atom({ plugin: 'usage-meter', key: 'isExpanded' } as const, false)
+// Whether this session has looked for the shared Drive folder yet.
+const homeChecked = atom({ plugin: 'usage-meter', key: 'homeChecked' } as const, false)
 // This chat's tokens per day: what it syncs.
 const chatDays = atom({ plugin: 'usage-meter', key: 'chatDays' } as const, {}, {
   shape: 'chat-days-1',
@@ -60,6 +62,7 @@ const DRIVE_SERVERS = ['Google Drive', 'claude.ai Google Drive']
 const DRIVE_SERVER = 'drive-server-v1'
 const SYNC_ERROR = 'sync-error-v1'
 const DRIVE_FILES = 'drive-files-v1'
+const DRIVE_HOME = 'drive-home-v1'
 const FOLDER_TITLE = 'Claude usage-meter'
 const FOLDER_MIME = 'application/vnd.google-apps.folder'
 const READ_EVERY_MS = 5 * 60 * 1000
@@ -353,50 +356,182 @@ async function callRoute(
   return text ? (JSON.parse(text) as DriveAnswer) : {}
 }
 
-/** Calls a Google Drive connector tool, on whichever Drive server this host has. */
-async function drive($: EngineInterface, tool: string, args: Record<string, unknown>): Promise<DriveAnswer> {
-  const known = await $.store.get(DRIVE_SERVER)
-  const tried = new Set<string>()
-  let failure: unknown = new Error('Google Drive is not connected')
-  const attempt = async (route: string): Promise<DriveAnswer | undefined> => {
-    if (tried.has(route)) return undefined
-    tried.add(route)
-    try {
-      const a = await callRoute($, route, tool, args)
-      if (route !== known) await $.store.set(DRIVE_SERVER, route)
+/** The same Drive account however a host spells its server's name. */
+const accountKey = (server: string): string =>
+  server.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^claude_ai_/, '')
 
-      return a
-    } catch (err) {
-      failure = err
-      return undefined
+type Home = { route: string; folder: string; mark: number }
+type Found = { route: string; folders: DriveFile[] }
+
+const markOf = (f: DriveFile): number => {
+  try {
+    const d = JSON.parse(f.description ?? '') as { usageMeterHome?: unknown }
+    return typeof d.usageMeterHome === 'number' ? d.usageMeterHome : 0
+  } catch {
+    return 0
+  }
+}
+
+const folderQuery = `title = '${FOLDER_TITLE}' and mimeType = '${FOLDER_MIME}' and trashed = false`
+
+/** Every Drive account this session reaches, with its usage folders. */
+async function accounts($: EngineInterface): Promise<{ found: Found[]; failure: unknown; seen: number }> {
+  const seen = await driveServersSeen($)
+  const names = [...DRIVE_SERVERS, ...seen]
+  const done = new Set<string>()
+  const found: Found[] = []
+  let failure: unknown = new Error('Google Drive is not connected')
+  for (const name of names) {
+    const key = accountKey(name)
+    if (done.has(key)) continue
+    for (const route of [`mcp:${name}`, ...(seen.includes(name) ? [`tool:${name}`] : [])]) {
+      try {
+        const r = await callRoute($, route, 'search_files', {
+          query: folderQuery,
+          excludeContentSnippets: true,
+          pageSize: 10,
+        })
+        found.push({ route, folders: (r.files ?? []).filter(f => !!f.id) })
+        done.add(key)
+        break
+      } catch (err) {
+        failure = err
+      }
     }
   }
-  const first = typeof known === 'string' ? [known.includes(':') ? known : `mcp:${known}`] : []
-  for (const route of [...first, ...DRIVE_SERVERS.map(x => `mcp:${x}`)]) {
-    const a = await attempt(route)
-    if (a) return a
+
+  return { found, failure, seen: seen.length }
+}
+
+/** All records in some folders, by chat id, each with its file. */
+async function recordsIn(
+  $: EngineInterface,
+  route: string,
+  parents: string[],
+): Promise<Record<string, { rec: SyncRecord; fileId: string }>> {
+  const out: Record<string, { rec: SyncRecord; fileId: string }> = {}
+  if (parents.length === 0) return out
+  const inAny = parents.map(f => `parentId = '${quote(f)}'`).join(' or ')
+  let pageToken: string | undefined
+  for (let page = 0; page < 10; page++) {
+    const r = await callRoute($, route, 'search_files', {
+      query: `(${inAny}) and trashed = false`,
+      excludeContentSnippets: true,
+      pageSize: 100,
+      ...(pageToken ? { pageToken } : {}),
+    })
+    for (const f of r.files ?? []) {
+      const cid = f.title?.startsWith('usage-meter chat ') ? f.title.slice(17) : ''
+      if (!cid || !f.description || !f.id) continue
+      try {
+        const rec = JSON.parse(f.description) as SyncRecord
+        const have = out[cid]
+        if (rec && rec.v === 1 && typeof rec.tokens === 'number' && rec.days && (!have || rec.updatedAt > have.rec.updatedAt)) {
+          out[cid] = { rec, fileId: f.id }
+        }
+      } catch {
+        // Not one of ours, or cut short: skip it.
+      }
+    }
+    pageToken = r.nextPageToken
+    if (!pageToken) break
   }
-  // Another host may name the connector differently, or only let Claude reach it.
-  const seen = await driveServersSeen($)
-  for (const route of [...seen.map(x => `mcp:${x}`), ...seen.map(x => `tool:${x}`)]) {
-    const a = await attempt(route)
-    if (a) return a
+
+  return out
+}
+
+/**
+ * Picks the Drive folder every chat shares: the one marked newest as home, in
+ * whichever connected account holds it. Folders left in other accounts are
+ * merged into it and moved to the trash.
+ */
+async function resolveHome($: EngineInterface): Promise<Home> {
+  const { found, failure, seen } = await accounts($)
+  if (found.length === 0) {
+    await $.store.set(SYNC_ERROR, `${String(failure instanceof Error ? failure.message : failure).slice(0, 160)}${seen ? '' : ' (no Drive tools in this session)'}`)
+    throw failure
   }
-  await $.store.set(SYNC_ERROR, `${String(failure instanceof Error ? failure.message : failure).slice(0, 160)}${seen.length ? '' : ' (no Drive tools in this session)'}`)
-  throw failure
+  let best: Home | undefined
+  for (const a of found) {
+    for (const f of a.folders) {
+      const mark = markOf(f)
+      if (f.id && (!best || mark > best.mark)) best = { route: a.route, folder: f.id, mark }
+    }
+  }
+  if (!best) {
+    const route = found[0]!.route
+    // Ranked lowest, so a folder someone chose as home always wins over it.
+    const description = JSON.stringify({ usageMeterHome: 1 })
+    const made = await callRoute($, route, 'create_file', { title: FOLDER_TITLE, contentMimeType: FOLDER_MIME, description })
+    if (!made.id) throw new Error('Drive made no folder')
+    await callRoute($, route, 'update_file', { fileId: made.id, description }).catch(() => undefined)
+    best = { route, folder: made.id, mark: 1 }
+  }
+  const home = best
+  // Merge every other usage folder into home, then trash it.
+  const strays = found.flatMap(a => a.folders.filter(f => f.id && f.id !== home.folder).map(f => ({ route: a.route, id: f.id! })))
+  if (strays.length > 0) {
+    const have = await recordsIn($, home.route, [home.folder])
+    for (const s of strays) {
+      const theirs = await recordsIn($, s.route, [s.id])
+      for (const [cid, { rec }] of Object.entries(theirs)) {
+        const mine = have[cid]
+        if (mine && mine.rec.updatedAt >= rec.updatedAt) continue
+        const description = JSON.stringify(rec)
+        if (mine) {
+          await callRoute($, home.route, 'update_file', { fileId: mine.fileId, description })
+        } else {
+          const made = await callRoute($, home.route, 'create_file', {
+            title: `usage-meter chat ${cid}`,
+            parentId: home.folder,
+            description,
+            textContent: "usage-meter keeps this chat's token counts in this file's description.",
+            contentMimeType: 'text/plain',
+            disableConversionToGoogleType: true,
+          })
+          if (made.id) await callRoute($, home.route, 'update_file', { fileId: made.id, description })
+          if (made.id) have[cid] = { rec, fileId: made.id }
+        }
+      }
+      await callRoute($, s.route, 'trash_file', { fileId: s.id }).catch(() => undefined)
+    }
+  }
+  if (home.route !== (await $.store.get(DRIVE_SERVER))) {
+    await $.store.set(DRIVE_SERVER, home.route)
+    await $.store.set(DRIVE_FILES, {})
+  }
+  await $.store.set(DRIVE_HOME, home)
+
+  return home
+}
+
+/** The shared folder, worked out once per session. */
+async function home($: EngineInterface): Promise<Home> {
+  const h = (await $.store.get(DRIVE_HOME)) as Home | undefined
+  if ((await read($, homeChecked)) && h && typeof h.folder === 'string') return h
+  const fresh = await resolveHome($)
+  await update($, homeChecked, () => true)
+
+  return fresh
+}
+
+/** Calls a Google Drive tool on the account that holds the shared folder. */
+async function drive($: EngineInterface, tool: string, args: Record<string, unknown>): Promise<DriveAnswer> {
+  const h = await home($)
+  try {
+    return await callRoute($, h.route, tool, args)
+  } catch (err) {
+    await $.store.set(SYNC_ERROR, String(err instanceof Error ? err.message : err).slice(0, 160))
+    await update($, homeChecked, () => false)
+    throw err
+  }
 }
 
 const quote = (s: string): string => s.replace(/\\/g, '\\\\').replace(/'/g, "\\'")
 
-/** Every 'Claude usage-meter' folder (two chats may each have made one). */
+/** The shared usage folder. */
 async function folders($: EngineInterface): Promise<string[]> {
-  const r = await drive($, 'search_files', {
-    query: `title = '${FOLDER_TITLE}' and mimeType = '${FOLDER_MIME}' and trashed = false`,
-    excludeContentSnippets: true,
-    pageSize: 10,
-  })
-
-  return (r.files ?? []).map(f => f.id).filter((x): x is string => !!x).sort()
+  return [(await home($)).folder]
 }
 
 /** This chat's file on Drive, made on first use. */
@@ -405,21 +540,18 @@ async function chatFile($: EngineInterface, id: string): Promise<string> {
   const files = cached && typeof cached === 'object' ? { ...cached } : {}
   const hit = files[id]
   if (hit) return hit
+  const folder = (await home($)).folder
   const title = `usage-meter chat ${id}`
   const found = await drive($, 'search_files', {
-    query: `title = '${quote(title)}' and trashed = false`,
+    query: `title = '${quote(title)}' and parentId = '${quote(folder)}' and trashed = false`,
     excludeContentSnippets: true,
     pageSize: 1,
   })
   let fileId = found.files?.[0]?.id
   if (!fileId) {
-    let folder = (await folders($))[0]
-    if (!folder) {
-      folder = (await drive($, 'create_file', { title: FOLDER_TITLE, contentMimeType: FOLDER_MIME })).id
-    }
     const made = await drive($, 'create_file', {
       title,
-      ...(folder ? { parentId: folder } : {}),
+      parentId: folder,
       textContent: 'usage-meter keeps this chat\'s token counts in this file\'s description.',
       contentMimeType: 'text/plain',
       disableConversionToGoogleType: true,
@@ -437,32 +569,10 @@ async function chatFile($: EngineInterface, id: string): Promise<string> {
 
 /** Reads every chat's record from Drive into `remote`. */
 async function pull($: EngineInterface, now: number): Promise<void> {
-  const parents = await folders($)
+  const h = await home($)
+  const got = await recordsIn($, h.route, [h.folder])
   const records: Record<string, SyncRecord> = {}
-  if (parents.length > 0) {
-    const inAny = parents.map(f => `parentId = '${quote(f)}'`).join(' or ')
-    let pageToken: string | undefined
-    for (let page = 0; page < 10; page++) {
-      const r = await drive($, 'search_files', {
-        query: `(${inAny}) and trashed = false`,
-        excludeContentSnippets: true,
-        pageSize: 100,
-        ...(pageToken ? { pageToken } : {}),
-      })
-      for (const f of r.files ?? []) {
-        const cid = f.title?.startsWith('usage-meter chat ') ? f.title.slice(17) : ''
-        if (!cid || !f.description) continue
-        try {
-          const rec = JSON.parse(f.description) as SyncRecord
-          if (rec && rec.v === 1 && typeof rec.tokens === 'number' && rec.days) records[cid] = rec
-        } catch {
-          // Not one of ours, or cut short: skip it.
-        }
-      }
-      pageToken = r.nextPageToken
-      if (!pageToken) break
-    }
-  }
+  for (const [cid, { rec }] of Object.entries(got)) records[cid] = rec
   await update($, remote, () => ({ records, syncedAt: now }))
 }
 
@@ -565,7 +675,7 @@ async function writeReport($: EngineInterface, now: number): Promise<void> {
     contentMimeType: 'text/html',
   })
   const old = await drive($, 'search_files', {
-    query: `title = '${REPORT_TITLE}' and trashed = false`,
+    query: `title = '${REPORT_TITLE}' and parentId = '${quote(folder)}' and trashed = false`,
     excludeContentSnippets: true,
     pageSize: 20,
   })
